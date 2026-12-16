@@ -38,9 +38,64 @@ def fmt(v):
     return escape(str(v))
 
 def card(title,**fields):
-    rows=''.join(f'<dt>{k}</dt><dd>{fmt(v)}</dd>' for k,v in fields.items())
-    key={'Геолокация':'geo','Организация':'org','Регистрация сети':'reg','Родительский блок · 1':'parent','Маршрутизация BGP':'bgp','RPKI · сверка ASN и длины префикса':'rpki'}.get(title,title.replace(' ','-'))
-    return f'<section id="{key}"><h2>{title}</h2><dl>{rows}</dl></section>'
+    key={'Организация':'org','Регистрация сети':'reg','Родительский блок · 1':'parent','Маршрутизация BGP':'bgp','RPKI · сверка ASN и длины префикса':'rpki'}.get(title,title.replace(' ','-'))
+    paths={
+      'pin':'M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+      'shield':'M12 2l9 4v6q0 6-9 10-9-4-9-10V6z M8 12l3 3 5-6',
+      'office':'M3 21h18M5 21V5l10-3v19M15 9h5v12M9 8h2m-2 4h2m-2 4h2',
+      'network':'M9 3h6v6H9zM3 16h6v5H3zM15 16h6v5h-6zM12 9v4M6 16v-3h12v3',
+      'layers':'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+      'spark':'M10 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9M19 2v6m-3-3h6'}
+    kind={'Сводка GeoIPBoss':'pin','Тип подключения и риски':'shield','Организация':'office','Оценка ИИ':'spark','Маршрутизация BGP':'network','Регистрация сети':'network'}.get(title,'shield' if key=='rpki' else 'layers')
+    icon=f'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="{paths[kind]}"/></svg>'
+    heading={'Сводка GeoIPBoss':'Геолокация','Оценка ИИ':'Профиль по оценке ИИ','Тип подключения и риски':'Подключение и риски','Родительский блок · 1':'Родительский блок'}.get(title,title)
+    content=f'<section class="info {kind}" id="{key}"><h2>{icon}{heading}</h2>'
+    if title=='Сводка GeoIPBoss':
+        city=fields.pop('Город')
+        region=fields.pop('Регион')
+        country=fields.pop('Страна')
+        content+=f'<div class="lead">{fmt(city or region or country)}</div>'
+        rest=[x for x in (region,country) if x and x!=(city or region or country)]
+        if rest: content+='<div class="place">'+fmt(list(dict.fromkeys(rest)))+'</div>'
+    if key=='org':
+        org=fields.pop('Название') or fields.get('ISP')
+        if fields.get('ISP')==org: fields.pop('ISP')
+        content+='<div class="lead">'+fmt(org)+'</div>'
+    if kind=='spark':
+        category=fields.pop('Категория')
+        confidence=fields.pop('Уверенность')
+        level={'low':'низкая','medium':'средняя','high':'высокая'}.get(confidence,confidence)
+        if category: content+='<span class="pill">'+fmt({'Telecom':'Телекоммуникации','Hosting':'Хостинг'}.get(category,category))+'</span> '
+        if level: content+='<span class="pill">Уверенность · '+fmt(level)+'</span>'
+        ownership=fields.get('Владение')
+        fields['Владение']={'individual':'Частное лицо','public':'Публичная компания','private':'Частная компания'}.get(ownership,ownership)
+    if fields.get('Описание') and fields.get('Описание')==fields.get('Владелец'):
+        fields.pop('Владелец')
+    desc=fields.pop('Описание',None)
+    rows=[]
+    for k,v in fields.items():
+        missing=v is None or v=='' or v==[]
+        if missing and k not in ('PTR','NS','Угрозы','Прокси','Спутник','Мобильный','Bogon'): continue
+        label={'Мобильный':'Мобильная сеть','Спутник':'Спутниковая сеть','Bogon':'Bogon-адрес','Abuse':'Контакт abuse','ISP':'Провайдер','ID':'Идентификатор'}.get(k,k)
+        value=fmt(v)
+        if isinstance(v,bool) or missing:
+            tag='unknown' if missing else ('yes' if v else 'no')
+            value=f'<span class="flag {tag}">{value}</span>'
+        elif isinstance(v,list) and len(v)>1:
+            value=''.join('<div class="item">'+fmt(x)+'</div>' for x in v)
+        elif k in ('Анонс','Диапазон','Сеть','ID','Зона'):
+            value='<code>'+value+'</code>'
+        if k in ('Группы','Базы','ROA') and isinstance(v,list) and len(v)>1:
+            value=f'<details><summary>Показать все ({len(v)})</summary>{value}</details>'
+        rows.append(f'<div class="pair"><dt>{label}</dt><dd>{value}</dd></div>')
+    if rows: content+='<dl>'+''.join(rows)+'</dl>'
+    if desc:
+        if kind=='spark':
+            content+='<p class="story">'+fmt(desc)+'</p>'
+        else:
+            content+='<details><summary>Описание сети</summary><p class="story">'+fmt(desc)+'</p></details>'
+    if not rows and not desc and kind not in ('pin','office','spark'): content+='<p>Нет данных</p>'
+    return content+'</section>'
 
 def roa_status(bgp,roas):
     if not bgp.get('prefix') or not bgp.get('origins'): return None
@@ -389,6 +444,59 @@ SIDEBAR = """
 @media(min-width:1061px){.dashboard{grid-template-columns:minmax(0,1fr) clamp(350px,27vw,440px);grid-template-rows:minmax(790px,100svh)}.dashboard>aside{overflow:auto;overscroll-behavior:contain}}
 @media(max-width:1060px){#inspector{position:fixed;inset:0 0 auto auto;width:min(395px,92vw);z-index:10;box-shadow:-14px 0 45px #0007}}
 @media(max-width:720px){#inspector{inset:auto 0 0;width:100%;height:auto;max-height:58dvh;border-radius:16px 16px 0 0}}
+body{background:#12171f}
+.dashboard{background:#202223}
+main{width:min(1120px,94%);margin:32px auto 60px}
+article{gap:20px}
+.info,#geo,#inspector,main>details{background:#1b222d;color:#eef3fc;border-color:#303c4d}
+.info,#geo{padding:25px 27px;border-radius:18px;min-width:0}
+.info{--accent:#87baff;--shade:#243955}
+.pin{--accent:#5de1cf;--shade:#163e40}
+.office,.spark{--accent:#c5abff;--shade:#352e50}
+.shield{--accent:#81e0b0;--shade:#1a3b36}
+.info h2,#geo h2{color:#f3f6ff;font:650 18px/1.35 system-ui;display:flex;align-items:center;gap:12px;margin:0 0 20px}
+.info svg{position:static;flex:none;width:36px;height:36px;border-radius:11px;padding:8px;stroke:var(--accent);fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;background:var(--shade)}
+.info .lead{font:650 clamp(20px,2vw,25px)/1.32 system-ui;letter-spacing:-.4px;margin:4px 0 7px;text-wrap:pretty}
+.place{color:#c3cfdf;font-size:17px;margin-bottom:20px}
+.info dl,#inspector .info dl{display:block;font:15px/1.5 system-ui;margin:14px 0 0}
+.info .pair{display:grid;grid-template-columns:30% minmax(0,1fr);gap:14px;padding:9px 0;align-items:baseline}
+.info .pair+.pair{border-top:1px solid #ffffff0f}
+.info dt,.info dd{border:none;padding:0}
+.info dt{color:#a7b6ca;font-size:14px}
+.info dd{font-weight:500;min-width:0}
+.info code{font:14px/1.6 var(--mono);color:#cde2ff}
+.info .item+.item{margin-top:7px}
+.info .story{font:16px/1.65 system-ui;color:#d4deed;margin:14px 0 0;max-width:76ch;text-wrap:pretty}
+.info details{border:none;background:none;padding:0}
+.info>details{margin-top:14px}
+.info summary{font-size:14px;font-weight:550;color:#91c4ff}
+.info .flag,.info .pill{display:inline-block;font-size:13px;font-weight:600;line-height:1.6;border-radius:8px;padding:2px 10px;background:#293747;color:#dae6f4}
+.flag:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin:0 7px 2px 0;background:#92adc8}
+.info .yes{background:#203f56;color:#8fd7ff}
+.info .unknown{color:#c5cbd6;background:#30343f}
+.info .unknown:before{background:#9299aa}
+.info .pill{background:#343052;color:#d6c6ff;margin:0 4px 5px 0;padding:4px 10px}
+.info .pill+.pill{background:#2b384a;color:#c5d6ec}
+.pin dl{padding-top:10px;border-top:1px solid #ffffff16}
+.info.shield .pair:has(.flag){grid-template-columns:1fr auto}
+.info.shield .pair:has(.flag) dt{font-size:15px;color:#d1dbea}
+#facts>.office,#facts>.spark{grid-column:1/-1}
+#facts>.office{border-radius:18px 18px 0 0;border-bottom:0;padding-bottom:18px}
+#facts>.spark{margin-top:-20px;border-radius:0 0 18px 18px;border-top:none;padding-top:0}
+#facts>.spark h2{border-top:1px solid #354050;padding-top:20px;margin-bottom:14px}
+#facts>:is(.office,.spark) .pair{grid-template-columns:145px 1fr}
+#facts>.spark .story{max-width:94ch}
+#inspector header{background:#1b222d}
+#inspector .info{padding:20px 0}
+#inspector .info .lead{font-size:20px}
+#inspector .info .pair{grid-template-columns:1fr;gap:2px}
+#inspector .info .pair:has(.flag){grid-template-columns:1fr auto}
+#inspector .info .story{font-size:15px}
+:is(#geo,#inspector) .db small{color:#a2b3ca;font-size:11px;text-transform:none;letter-spacing:.1px}
+:is(#geo,#inspector) .db{font-size:15px;line-height:1.55}
+:is(#geo,#inspector) footer,main>footer{color:#a6b6cd;font-size:14px;line-height:1.6}
+@media(max-width:980px){#facts{grid-template-columns:100%}}
+@media(max-width:600px){.info,#geo{padding:18px}.info .pair,#facts>:is(.office,.spark) .pair{grid-template-columns:1fr;gap:3px}.info .story{font-size:15px}}
 </style>
 <aside id="inspector" hidden aria-label="Данные выбранной карточки">
 <header><button type="button">‹ Сводка</button><small></small></header>
@@ -476,13 +584,15 @@ def report(ip,tri=True):
         page=page.replace(f'href="https://geoipboss.net/?ip={ip}"><i>→</i>◎　Открыть в GeoIPBoss','href="#tri"><i>→</i>◎　Триангуляция · GeoPinger')
         page+=render_tri(result)
     comparison,panel=geo_compare(geo,meta,sources,cc)
-    page+=panel
-    page+=card('Сводка GeoIPBoss',Страна=geo.get('country_name') or country.get('country') or cc,
+    coords=[geo.get(k) for k in ('latitude','longitude')]
+    point=', '.join(map(str,coords)) if all(x is not None for x in coords) else None
+    page+=card('Сводка GeoIPBoss',Координаты=point,Страна=geo.get('country_name') or country.get('country') or cc,
                Регион=geo.get('region'),Город=geo.get('city') or country.get('location'),
                Источник='Геофид оператора (проверен)' if meta.get('geo_source')=='geofeed_validated' else meta.get('geo_source'))
     page+=card('Тип подключения и риски',Прокси=country.get('isproxy'),Спутник=country.get('issatellite'),Мобильный=isp.get('ismobile'),Bogon=prefix.get('is_bogon'),Угрозы=d.get('threat'))
     page+=card('Организация',Название=org.get('org_name') or owner.get('org_name'),ID=org.get('org_handle') or owner.get('handle'),Домен=org.get('domain'),Abuse=abuse or None,ISP=isp.get('isp'))
     page+=card('Оценка ИИ',Категория=org.get('category'),Уверенность=org.get('confidence'),Владение=org.get('ownership_type'),Описание=org.get('description'))
+    page+=panel
     for i,b in enumerate(blocks):
         page+=card('Регистрация сети' if not i else f'Родительский блок · {i}',Диапазон=b.get('inet_range'),Сеть=b.get('netname'),Описание=b.get('descr'),RIR=b.get('rir_source') or rir.get('name'),Страна=b.get('country'),Статус=b.get('status'),Владелец=(b.get('org') or {}).get('org_name') or b.get('descr'))
     page+=card('Маршрутизация BGP',Анонс=bgp.get('prefix'),Источники=[f"AS{o.get('origin_asn')} {o.get('as_name') or ''}" for o in bgp.get('origins') or []],Организация=aut.get('org_name') or aut.get('descr'),Группы=aut.get('member_of'))

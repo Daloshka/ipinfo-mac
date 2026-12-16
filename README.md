@@ -7,7 +7,7 @@
 ## Установка одной командой
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.3.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.4.0/install.sh | bash
 ```
 
 [Посмотреть установщик](install.sh). Скрипт проверяет SHA-256, устанавливает команду в `~/.local/bin` и при необходимости добавляет каталог в PATH для zsh или bash. Нужен Python 3.9 или новее. Если подходящей версии нет и установлен Homebrew, скрипт запускает `brew install python`. Без Homebrew можно установить [Python для macOS](https://www.python.org/downloads/macos/). Сторонние пакеты Python и ключ API не нужны.
