@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Локальный HTML-отчёт GeoIPBoss для macOS."""
 import argparse
+import os
 import ipaddress
 import json
 import subprocess
@@ -351,12 +352,60 @@ def report(ip,tri=True):
     page+=card('Обратный DNS',PTR=records.get('ptr'),NS=records.get('ns'),Зона=records.get('zone'))
     page+=card('Версии данных',GeoIPBoss=meta.get('generation'),RIR=meta.get('rir_generation'),Базы=list(meta.get('attribution') or {}))
     raw=json.dumps(dict(full=full,dns=dns,sources=sources,triangulation=result),ensure_ascii=False,indent=2)
-    return page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main></html>'
+    return brief(d,result), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main></html>'
+
+def brief(d, result):
+    def join(*parts):
+        return ' · '.join(dict.fromkeys(str(x) for x in parts if x))
+    geo, country, org, isp, asn, prefix = [d.get(k) or {} for k in ('geo','country','org','isp','as','prefix')]
+    who = (d.get('rir') or {}).get('whois_full') or {}
+    bgp = who.get('bgp') or {}
+    origins = bgp.get('origins') or [dict(origin_asn=asn.get('asn'), as_name=asn.get('org'))]
+    network = ', '.join(f"AS{o['origin_asn']} {o.get('as_name') or ''}".strip()
+                        for o in origins if o.get('origin_asn'))
+    rows = [
+        ('Адрес', join(d.get('ip_address'), geo.get('city') or country.get('location'),
+                       (geo.get('country_iso') or country.get('ccode') or '').upper())),
+        ('Сеть', join(bgp.get('prefix') or prefix.get('cidr'), network)),
+        ('Оператор', join(isp.get('isp') or org.get('org_name'), org.get('category')))]
+    flags = [label for label,flag in [('прокси',country.get('isproxy')),('спутник',country.get('issatellite')),
+             ('мобильная сеть',isp.get('ismobile')),('есть данные об угрозах',d.get('threat'))] if flag]
+    if flags:
+        rows.append(('Метки',join(*flags)))
+    if result:
+        m = result.get('measurement') or {}
+        e = m.get('estimate') or {}
+        if result.get('error'):
+            text = 'измерение недоступно'
+        elif m.get('anycast'):
+            text = 'Anycast · единой оценки нет'
+        elif e:
+            text = join(e.get('city') or 'оценка области',
+                        f"радиус ≈ {e['radius_km']:.0f} км" if e.get('radius_km') is not None else '',
+                        f"уверенность {e['confidence']:.0%}" if e.get('confidence') is not None else '',
+                        'MTR по узлу трассы' if m.get('protocol')=='mtr' else (m.get('protocol') or '').upper())
+        else:
+            text = 'нет оценки'
+        rows.append(('GeoPinger',text))
+    lines = []
+    for key,value in rows:
+        clean = ' '.join(''.join(c if c.isprintable() else ' ' for c in value).split())
+        if clean:
+            lines.append(f'{key:<11}{clean[:100]}' + ('…' if len(clean)>100 else ''))
+    return '\n'.join(lines)
+
+def report_link(path):
+    uri = path.as_uri()
+    if sys.stdout.isatty() and os.getenv('TERM')!='dumb' and os.getenv('TERM_PROGRAM')!='Apple_Terminal':
+        return f'\033]8;;{uri}\033\\{uri}\033]8;;\033\\'
+    return uri
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ip',metavar='IP')
-    parser.add_argument('--no-open',action='store_true',help='только вывести путь к отчёту')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--open',action='store_true',help='сразу открыть отчёт в браузере')
+    mode.add_argument('--no-open',action='store_true',help='только вывести путь к отчёту')
     parser.add_argument('--no-tri',action='store_true',help='пропустить активные измерения GeoPinger')
     args=parser.parse_args()
     try:
@@ -364,15 +413,19 @@ def main():
         if '%' in args.ip: raise ValueError()
     except ValueError:
         parser.error('Укажите IP-адрес, например 1.1.1.1')
-    page=report(ip,not args.no_tri)
+    summary,page=report(ip,not args.no_tri)
     folder=Path.home()/'Library'/'Caches'/'ipinfo'
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     path=folder/(str(ip).replace(':','_')+'.html')
     with tempfile.NamedTemporaryFile('w',dir=folder,encoding='utf-8',delete=False) as tmp:
         tmp.write(page)
     Path(tmp.name).replace(path)
-    print(path)
-    if not args.no_open:
+    if args.no_open:
+        print(path)
+        return
+    print(summary)
+    print('\nHTML-отчёт  ' + report_link(path))
+    if args.open:
         subprocess.run(['/usr/bin/open',str(path)],check=True)
 
 if __name__=='__main__':
