@@ -637,7 +637,7 @@ def extra_lookup(provider,ip):
     template,keys=EXTRA_GEO[provider]
     try:
         p=subprocess.run(['/usr/bin/curl','-q','-fsS','--connect-timeout','3','--max-time','6',
-                          '--max-filesize','262144',template.format(ip)],capture_output=True)
+                          '--retry','1','--retry-max-time','4','--max-filesize','262144',template.format(ip)],capture_output=True)
         if p.returncode:
             return None
         data=json.loads(p.stdout)
@@ -686,11 +686,11 @@ def merge_geo(sources,jobs):
         print('Нет ответа с геоданными — '+', '.join(failed),file=sys.stderr)
     return merged
 
-def report(ip,tri=True,more_geo=False):
+def report(ip,tri=True):
     graph=f'/api/local/graph/{ip}'
-    with ThreadPoolExecutor(6 if more_geo else 2) as pool:
+    with ThreadPoolExecutor(len(EXTRA_GEO)+2) as pool:
         jobs={}
-        if more_geo and ip.is_global and not ip.is_multicast:
+        if ip.is_global and not ip.is_multicast:
             jobs={provider:pool.submit(extra_lookup,provider,ip) for provider in EXTRA_GEO}
         dns_job=pool.submit(optional,graph+'/dns')
         full=request(f'/api/v1/ip/{ip}/full')
@@ -802,11 +802,10 @@ def main():
     mode.add_argument('--open',action='store_true',help='сразу открыть отчёт в браузере')
     mode.add_argument('--no-open',action='store_true',help='только вывести путь к отчёту')
     parser.add_argument('--no-tri',action='store_true',help='пропустить активные измерения GeoPinger')
-    parser.add_argument('--more-geo',action='store_true',help='запросить также Country.is, IPwho.is, FreeIPAPI и ipapi.is')
     args=parser.parse_args()
     if args.ip is None:
         ip=my_ip()
-        if not (args.me or args.open or args.no_open or args.no_tri or args.more_geo):
+        if not (args.me or args.open or args.no_open or args.no_tri):
             print(ip)
             return
     else:
@@ -815,7 +814,7 @@ def main():
             if '%' in args.ip: raise ValueError()
         except ValueError:
             parser.error('Укажите IP-адрес, например 1.1.1.1')
-    summary,page=report(ip,not args.no_tri,args.more_geo)
+    summary,page=report(ip,not args.no_tri)
     folder=Path.home()/'Library'/'Caches'/'ipinfo'
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     path=folder/(str(ip).replace(':','_')+'.html')
