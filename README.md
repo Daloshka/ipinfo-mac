@@ -7,7 +7,7 @@
 ## Установка одной командой
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.8.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.9.0/install.sh | bash
 ```
 
 [Посмотреть установщик](install.sh). Скрипт проверяет SHA-256, устанавливает команду в `~/.local/bin` и при необходимости добавляет каталог в PATH для zsh или bash. Нужен Python 3.9 или новее. Если подходящей версии нет и установлен Homebrew, скрипт запускает `brew install python`. Без Homebrew можно установить [Python для macOS](https://www.python.org/downloads/macos/). Сторонние пакеты Python и ключ API не нужны.
@@ -24,7 +24,9 @@ curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.8.0/install.
 ipinfo 123.123.123.123
 ```
 
-Чтобы открыть отчёт в браузере, нажмите ⌘ и щёлкните по ссылке `file://`. Если терминал не поддерживает ссылки, скопируйте адрес в браузер.
+В стандартном [Терминале macOS](https://support.apple.com/guide/terminal/trmlshtcts/mac) удерживайте ⌘ и **дважды** щёлкните по ссылке `file://`. В других терминалах сочетание может отличаться.
+
+Чтобы открыть последний сохранённый отчёт без повторной проверки, выполните `ipinfo open`. Чтобы открыть отчёт для конкретного адреса, выполните `ipinfo open 123.123.123.123`.
 
 - `ipinfo 123.123.123.123 --open` сразу открывает отчёт в браузере.
 - `ipinfo 123.123.123.123 --no-tri` пропускает активные измерения и быстрее создаёт отчёт.

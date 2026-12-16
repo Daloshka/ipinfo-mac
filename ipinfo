@@ -793,8 +793,35 @@ def report_link(path):
         return f'\033]8;;{uri}\033\\{uri}\033]8;;\033\\'
     return uri
 
+def open_saved(folder, args):
+    if len(args)>1:
+        sys.exit('Использование: ipinfo open [IP]')
+    if args:
+        try:
+            ip=ipaddress.ip_address(args[0])
+            if '%' in args[0]: raise ValueError()
+        except ValueError:
+            sys.exit('Укажите IP-адрес сохранённого отчёта')
+        path=folder/(str(ip).replace(':','_')+'.html')
+    else:
+        def reports():
+            for candidate in folder.glob('*.html'):
+                if candidate.is_symlink() or not candidate.is_file(): continue
+                try:
+                    ipaddress.ip_address(candidate.stem.replace('_',':'))
+                except ValueError:
+                    continue
+                yield candidate
+        path=max(reports(),key=lambda f:f.stat().st_mtime_ns,default=None)
+    if not path or path.is_symlink() or not path.is_file():
+        sys.exit('Сохранённый отчёт не найден. Создайте его командой ipinfo IP')
+    subprocess.run(['/usr/bin/open',str(path)],check=True)
+
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+    folder=Path.home()/'Library'/'Caches'/'ipinfo'
+    if sys.argv[1:2]==['open']:
+        return open_saved(folder,sys.argv[2:])
+    parser=argparse.ArgumentParser(description=__doc__,epilog="ipinfo open [IP] — открыть последний отчёт или отчёт по адресу без сетевых запросов.")
     lookup=parser.add_mutually_exclusive_group()
     lookup.add_argument('ip',metavar='IP',nargs='?',help='без аргументов вывести внешний IPv4')
     lookup.add_argument('--me',action='store_true',help='полный отчёт по своему внешнему IPv4')
@@ -815,7 +842,6 @@ def main():
         except ValueError:
             parser.error('Укажите IP-адрес, например 1.1.1.1')
     summary,page=report(ip,not args.no_tri)
-    folder=Path.home()/'Library'/'Caches'/'ipinfo'
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     path=folder/(str(ip).replace(':','_')+'.html')
     with tempfile.NamedTemporaryFile('w',dir=folder,encoding='utf-8',delete=False) as tmp:
@@ -825,7 +851,11 @@ def main():
         print(path)
         return
     print(summary)
-    print('\nHTML-отчёт  ' + report_link(path))
+    print('\nHTML-отчёт')
+    print(report_link(path))
+    if sys.stdout.isatty() and not args.open:
+        hint='⌘ + двойной клик' if os.getenv('TERM_PROGRAM')=='Apple_Terminal' else '⌘ + клик'
+        print(f'{hint} по ссылке или команда: ipinfo open')
     if args.open:
         subprocess.run(['/usr/bin/open',str(path)],check=True)
 
