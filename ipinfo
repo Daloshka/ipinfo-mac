@@ -353,10 +353,10 @@ def geo_compare(geo,meta,sources,cc):
         parts.append('Город не указан')
     summary=' · '.join(parts)
     panel="""<section id="geo" style="grid-column:1/-1">
-    <style>#geo .db{display:grid;grid-template-columns:1.2fr 1.35fr 1fr 1.3fr;gap:14px;border-top:1px solid #303d50;padding:14px 0}
-    #geo .db div{min-width:0}#geo .db small{margin-bottom:5px}#geo .db b{white-space:normal}
+    <style>:is(#geo,#inspector) .db{display:grid;grid-template-columns:1.2fr 1.35fr 1fr 1.3fr;gap:14px;border-top:1px solid #303d50;padding:14px 0}
+    :is(#geo,#inspector) .db div{min-width:0}:is(#geo,#inspector) .db small{margin-bottom:5px}:is(#geo,#inspector) .db b{white-space:normal}
     #geo p{color:#8ce4d5}#geo footer{margin:8px 0 0}
-    @media(max-width:780px){#geo .db{grid-template-columns:1fr 1fr}}</style>
+    @media(max-width:780px){:is(#geo,#inspector) .db{grid-template-columns:1fr 1fr}}</style>
     <h2>Геолокация по источникам</h2>"""
     panel+='<p>'+fmt(summary)+'</p>'
     for s in entries:
@@ -372,6 +372,72 @@ def geo_compare(geo,meta,sources,cc):
         panel+='<div class="db">'+cell('Источник',name(s.get('name')))+cell('Город / регион / страна',place)+cell('Координаты',point)+cell('Диапазон',s.get('scope') or '—')+'</div>'
     panel+='<footer>В сводке использован источник «'+fmt(name(selected))+'». Координаты относятся к сети и могут указывать на центр города. Прочерк означает, что источник не передал данные.</footer></section>'
     return summary,panel
+
+SIDEBAR = """
+<style>
+.node[aria-expanded=true]{border-color:#69afff;box-shadow:0 0 0 3px #428bf435,0 8px 26px #0e162a70}
+#inspector{position:sticky;top:0;align-self:start;height:100dvh;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 18px 22px}
+#inspector[hidden]{display:none}
+#inspector header{position:sticky;top:0;background:#181a1b;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:18px 0 14px;border-bottom:1px solid #303d50}
+#inspector button{cursor:pointer;border:1px solid #394963;background:#202733;color:#c5dafa;border-radius:9px;padding:8px 12px;font:inherit}
+#inspector button:hover{background:#284373}
+#inspector section{padding:18px 0 8px;border:0;border-bottom:1px solid #303d50;border-radius:0}
+#inspector dl{grid-template-columns:37% 63%;font-size:13px}
+#inspector .db{grid-template-columns:1fr 1fr;gap:12px;font-size:13px}
+#inspector .db small{font-size:10px}
+#inspector p{font-size:14px;color:#8ce4d5}
+@media(min-width:1061px){.dashboard{grid-template-columns:minmax(0,1fr) clamp(350px,27vw,440px);grid-template-rows:minmax(790px,100svh)}.dashboard>aside{overflow:auto;overscroll-behavior:contain}}
+@media(max-width:1060px){#inspector{position:fixed;inset:0 0 auto auto;width:min(395px,92vw);z-index:10;box-shadow:-14px 0 45px #0007}}
+@media(max-width:720px){#inspector{inset:auto 0 0;width:100%;height:auto;max-height:58dvh;border-radius:16px 16px 0 0}}
+</style>
+<aside id="inspector" hidden aria-label="Данные выбранной карточки">
+<header><button type="button">‹ Сводка</button><small></small></header>
+<div aria-live="polite"></div></aside>
+<script>
+(()=>{
+ const root=document.querySelector('.dashboard'),summary=root.querySelector('aside'),
+ panel=document.getElementById('inspector'),body=panel.querySelector('div'),
+ back=panel.querySelector('button'),narrow=matchMedia('(max-width:1060px)');
+ root.append(panel);
+ panel.querySelector('small').textContent=summary.querySelector('h1').textContent;
+ let active=null;
+ const groups={facts:['Сводка-GeoIPBoss','Тип-подключения-и-риски','Обратный-DNS'],
+ org:['org','Оценка-ИИ'],geo:['geo','Сводка-GeoIPBoss'],reg:['reg','bgp']};
+ function close(){
+   if(!active)return;
+   panel.hidden=true;summary.hidden=false;
+   active.setAttribute('aria-expanded','false');
+   active.focus({preventScroll:true});active=null;
+ }
+ function layout(){summary.hidden=!!active&&!narrow.matches}
+ narrow.addEventListener('change',layout);
+ back.onclick=close;
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+ document.querySelectorAll('.node,.row').forEach(cell=>{
+   cell.setAttribute('aria-controls','inspector');cell.setAttribute('aria-expanded','false');
+   cell.onclick=e=>{
+     e.preventDefault();
+     if(active===cell){close();return}
+     if(active)active.setAttribute('aria-expanded','false');
+     active=cell;active.setAttribute('aria-expanded','true');
+     const key=cell.hash.slice(1);
+     body.replaceChildren();
+     for(const id of groups[key]||[key]){
+       const source=document.getElementById(id);
+       if(!source)continue;
+       const copy=source.cloneNode(true);
+       copy.removeAttribute('id');
+       copy.querySelectorAll('style,script').forEach(x=>x.remove());
+       body.append(copy);
+     }
+     if(!body.children.length)body.textContent='Данные недоступны';
+     layout();panel.hidden=false;panel.scrollTop=0;
+     if(cell.classList.contains('row')||e.detail===0)back.focus({preventScroll:true});
+   };
+ });
+})();
+</script>
+"""
 
 def report(ip,tri=True):
     graph=f'/api/local/graph/{ip}'
@@ -425,7 +491,7 @@ def report(ip,tri=True):
     page+=card('Обратный DNS',PTR=records.get('ptr'),NS=records.get('ns'),Зона=records.get('zone'))
     page+=card('Версии данных',GeoIPBoss=meta.get('generation'),RIR=meta.get('rir_generation'),Базы=list(meta.get('attribution') or {}))
     raw=json.dumps(dict(full=full,dns=dns,sources=sources,triangulation=result),ensure_ascii=False,indent=2)
-    return brief(d,result,comparison), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main></html>'
+    return brief(d,result,comparison), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main>'+SIDEBAR+'</html>'
 
 def brief(d, result, comparison):
     def join(*parts):
