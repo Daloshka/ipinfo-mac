@@ -22,8 +22,8 @@ fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL --retry 2 --max-time 60 https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.1.0/ipinfo -o "$tmp/ipinfo"
-(cd "$tmp" && echo '6ee38283ae68a916954b4332f9fdec7498823fe2d5c57e59b37ff3b30b231242  ipinfo' | shasum -a 256 -c -)
+curl -fsSL --retry 2 --max-time 60 https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.2.0/ipinfo -o "$tmp/ipinfo"
+(cd "$tmp" && echo 'ca307a40b04a2493cbae5d0b7c8bd6e20ba7e654e75e8df09f3c8821c31ea272  ipinfo' | shasum -a 256 -c -)
 python3 "$tmp/ipinfo" --help >/dev/null
 mkdir -p "$bin"
 install -m 755 "$tmp/ipinfo" "$target"

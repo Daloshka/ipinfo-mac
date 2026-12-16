@@ -305,6 +305,74 @@ def render_tri(result):
     return TRI_HTML.replace('__COAST__',zlib.decompress(base64.b64decode(LAND)).decode()).replace('__DATA__',data)
 
 
+def my_ip():
+    proc=subprocess.run(['/usr/bin/curl','-q','-fsS','--connect-timeout','4','--max-time','10',
+                         'https://api.ipify.org'],capture_output=True)
+    try:
+        addr=ipaddress.IPv4Address(proc.stdout.decode('ascii').strip())
+        if not proc.returncode and addr.is_global and not addr.is_multicast:
+            return addr
+    except ValueError:
+        pass
+    raise ValueError('Не удалось определить внешний IPv4 через ipify. Проверьте подключение.')
+
+def geo_compare(geo,meta,sources,cc):
+    def name(v):
+        return {'geofeed_validated':'Геофид оператора (проверен)','geofeed':'Геофид оператора'}.get(v,v or 'GeoIPBoss')
+    entries=[s for s in (sources or {}).get('geography') or [] if isinstance(s,dict) and isinstance(s.get('fields'),dict) and s['fields']]
+    fields=[s['fields'] for s in entries]
+    selected=meta.get('geo_source')
+    primary=dict(geo)
+    if not primary.get('country_iso'):
+        primary['country_iso']=cc
+    def location(f):
+        return tuple(str(f.get(k) or '').strip().casefold() for k in ('country_iso','region','city'))
+    match=next((s for s in entries if s.get('name')==selected and location(s['fields'])==location(primary)),None)
+    if match:
+        entries.remove(match)
+        entries.insert(0,match)
+    elif any(location(primary)):
+        entries.insert(0,dict(name='Сводка GeoIPBoss · '+name(selected),fields=primary))
+    def unique(key):
+        return list(dict.fromkeys(str(f[key]).strip() for f in fields if f.get(key)))
+    countries=unique('country_iso')
+    cities=unique('city')
+    parts=[]
+    if not fields:
+        parts.append('Сравнение недоступно')
+    if countries:
+        parts.append(('Страны различаются: ' if len(countries)>1 else 'Страна: ')+', '.join(countries))
+        if cc and cc not in countries:
+            parts.append('В сводке GeoIPBoss указана другая страна ('+cc+')')
+    if len(cities)>1:
+        parts.append('Варианты города: '+' / '.join(cities))
+    elif cities:
+        n=sum(bool(f.get('city')) for f in fields)
+        parts.append(f'{cities[0]} — указан в {n} из {len(fields)} источников')
+    elif fields:
+        parts.append('Город не указан')
+    summary=' · '.join(parts)
+    panel="""<section id="geo" style="grid-column:1/-1">
+    <style>#geo .db{display:grid;grid-template-columns:1.2fr 1.35fr 1fr 1.3fr;gap:14px;border-top:1px solid #303d50;padding:14px 0}
+    #geo .db div{min-width:0}#geo .db small{margin-bottom:5px}#geo .db b{white-space:normal}
+    #geo p{color:#8ce4d5}#geo footer{margin:8px 0 0}
+    @media(max-width:780px){#geo .db{grid-template-columns:1fr 1fr}}</style>
+    <h2>Геолокация по источникам</h2>"""
+    panel+='<p>'+fmt(summary)+'</p>'
+    for s in entries:
+        f=s['fields']
+        def cell(title,value):
+            return '<div><small>'+title+'</small>'+fmt(value)+'</div>'
+        point='—'
+        try:
+            point=f"{float(f['latitude']):.4f}, {float(f['longitude']):.4f}"
+        except (ValueError,TypeError,KeyError):
+            pass
+        place=' · '.join(dict.fromkeys(str(f[k]) for k in ('city','region','country_iso') if f.get(k)))
+        panel+='<div class="db">'+cell('Источник',name(s.get('name')))+cell('Город / регион / страна',place)+cell('Координаты',point)+cell('Диапазон',s.get('scope') or '—')+'</div>'
+    panel+='<footer>В сводке использован источник «'+fmt(name(selected))+'». Координаты относятся к сети и могут указывать на центр города. Прочерк означает, что источник не передал данные.</footer></section>'
+    return summary,panel
+
 def report(ip,tri=True):
     graph=f'/api/local/graph/{ip}'
     with ThreadPoolExecutor(2) as pool:
@@ -320,9 +388,11 @@ def report(ip,tri=True):
         who=rir.get('whois_full') or {}
         blocks=who.get('inetnum_list') or []
         sources=None
-        if len(blocks)>1 and meta.get('generation') and rir.get('name') and blocks[1].get('inet_range'):
-            query=urlencode(dict(generation=meta['generation'],registry=rir['name'].lower(),parent=blocks[1]['inet_range']))
-            sources=optional(graph+'/sources?'+query)
+        if meta.get('generation'):
+            params=dict(generation=meta['generation'])
+            if len(blocks)>1 and rir.get('name') and blocks[1].get('inet_range'):
+                params.update(registry=rir['name'].lower(),parent=blocks[1]['inet_range'])
+            sources=optional(graph+'/sources?'+urlencode(params))
         dns=dns_job.result()
     geo,country,isp,org,asn,prefix=[d.get(k) or {} for k in ('geo','country','isp','org','as','prefix')]
     bgp=who.get('bgp') or {}
@@ -339,8 +409,11 @@ def report(ip,tri=True):
     if result:
         page=page.replace(f'href="https://geoipboss.net/?ip={ip}"><i>→</i>◎　Открыть в GeoIPBoss','href="#tri"><i>→</i>◎　Триангуляция · GeoPinger')
         page+=render_tri(result)
-    page+=card('Геолокация' ,Страна=geo.get('country_name') or country.get('country') or cc,Регион=geo.get('region'),Город=geo.get('city') or country.get('location'),
-               Широта=geo.get('latitude'),Долгота=geo.get('longitude'),Источник=meta.get('geo_source'))
+    comparison,panel=geo_compare(geo,meta,sources,cc)
+    page+=panel
+    page+=card('Сводка GeoIPBoss',Страна=geo.get('country_name') or country.get('country') or cc,
+               Регион=geo.get('region'),Город=geo.get('city') or country.get('location'),
+               Источник='Геофид оператора (проверен)' if meta.get('geo_source')=='geofeed_validated' else meta.get('geo_source'))
     page+=card('Тип подключения и риски',Прокси=country.get('isproxy'),Спутник=country.get('issatellite'),Мобильный=isp.get('ismobile'),Bogon=prefix.get('is_bogon'),Угрозы=d.get('threat'))
     page+=card('Организация',Название=org.get('org_name') or owner.get('org_name'),ID=org.get('org_handle') or owner.get('handle'),Домен=org.get('domain'),Abuse=abuse or None,ISP=isp.get('isp'))
     page+=card('Оценка ИИ',Категория=org.get('category'),Уверенность=org.get('confidence'),Владение=org.get('ownership_type'),Описание=org.get('description'))
@@ -352,9 +425,9 @@ def report(ip,tri=True):
     page+=card('Обратный DNS',PTR=records.get('ptr'),NS=records.get('ns'),Зона=records.get('zone'))
     page+=card('Версии данных',GeoIPBoss=meta.get('generation'),RIR=meta.get('rir_generation'),Базы=list(meta.get('attribution') or {}))
     raw=json.dumps(dict(full=full,dns=dns,sources=sources,triangulation=result),ensure_ascii=False,indent=2)
-    return brief(d,result), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main></html>'
+    return brief(d,result,comparison), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main></html>'
 
-def brief(d, result):
+def brief(d, result, comparison):
     def join(*parts):
         return ' · '.join(dict.fromkeys(str(x) for x in parts if x))
     geo, country, org, isp, asn, prefix = [d.get(k) or {} for k in ('geo','country','org','isp','as','prefix')]
@@ -366,6 +439,7 @@ def brief(d, result):
     rows = [
         ('Адрес', join(d.get('ip_address'), geo.get('city') or country.get('location'),
                        (geo.get('country_iso') or country.get('ccode') or '').upper())),
+        ('Геобазы',comparison),
         ('Сеть', join(bgp.get('prefix') or prefix.get('cidr'), network)),
         ('Оператор', join(isp.get('isp') or org.get('org_name'), org.get('category')))]
     flags = [label for label,flag in [('прокси',country.get('isproxy')),('спутник',country.get('issatellite')),
@@ -391,7 +465,7 @@ def brief(d, result):
     for key,value in rows:
         clean = ' '.join(''.join(c if c.isprintable() else ' ' for c in value).split())
         if clean:
-            lines.append(f'{key:<11}{clean[:100]}' + ('…' if len(clean)>100 else ''))
+            lines.append(f'{key:<11}{clean[:180]}' + ('…' if len(clean)>180 else ''))
     return '\n'.join(lines)
 
 def report_link(path):
@@ -402,17 +476,25 @@ def report_link(path):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('ip',metavar='IP')
+    lookup=parser.add_mutually_exclusive_group()
+    lookup.add_argument('ip',metavar='IP',nargs='?',help='без аргументов вывести внешний IPv4')
+    lookup.add_argument('--me',action='store_true',help='полный отчёт по своему внешнему IPv4')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--open',action='store_true',help='сразу открыть отчёт в браузере')
     mode.add_argument('--no-open',action='store_true',help='только вывести путь к отчёту')
     parser.add_argument('--no-tri',action='store_true',help='пропустить активные измерения GeoPinger')
     args=parser.parse_args()
-    try:
-        ip=ipaddress.ip_address(args.ip)
-        if '%' in args.ip: raise ValueError()
-    except ValueError:
-        parser.error('Укажите IP-адрес, например 1.1.1.1')
+    if args.ip is None:
+        ip=my_ip()
+        if not (args.me or args.open or args.no_open or args.no_tri):
+            print(ip)
+            return
+    else:
+        try:
+            ip=ipaddress.ip_address(args.ip)
+            if '%' in args.ip: raise ValueError()
+        except ValueError:
+            parser.error('Укажите IP-адрес, например 1.1.1.1')
     summary,page=report(ip,not args.no_tri)
     folder=Path.home()/'Library'/'Caches'/'ipinfo'
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
