@@ -460,6 +460,10 @@ def geo_compare(geo,meta,sources,cc,country):
             pass
         place=' · '.join(dict.fromkeys(str(f[k]) for k in ('city','region') if f.get(k)))
         panel+='<div class="db">'+cell('Источник',name(s.get('name')))+'<div><small>Страна</small>'+nation(f.get('country_iso'),f.get('country_name'))+'</div>'+cell('Город / регион',place or '—')+cell('Координаты',point)+cell('Диапазон',s.get('scope') or '—')+'</div>'
+    if (sources or {}).get('unavailable'):
+        panel+='<footer>Нет данных от сервисов — '+fmt(sources['unavailable'])+'</footer>'
+    if any(s.get('name') in EXTRA_GEO for s in entries):
+        panel+='<footer>Сервисы могут использовать общие данные. Country.is использует GeoLite2 от MaxMind. Код страны для ipapi.is сопоставляется по названию.</footer>'
     panel+='<footer>В сводке использован источник «'+fmt(name(selected))+'». Координаты относятся к сети и могут указывать на центр города. Прочерк означает, что источник не передал данные.</footer></section>'
     return summary,panel,line
 
@@ -539,6 +543,7 @@ article{gap:20px}
 .geo-entry,.geo-head{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;align-items:center;gap:8px}
 .geo-head{font-size:11px;color:#a6b6cd;margin-bottom:5px}
 .geo-entry{padding:9px 0;border-top:1px solid #ffffff15;font-size:13px;line-height:1.4;color:#edf2f8}
+.geo-list:has(.geo-entry:nth-child(7)) .geo-entry{padding:5px 0}
 .geo-entry:last-child{padding-bottom:0}
 .geo-entry>span:first-child{color:#b4c6de;font-weight:600}
 .geo-entry>span:last-child,.geo-head>span:last-child{text-align:right}
@@ -618,9 +623,75 @@ article{gap:20px}
 </script>
 """
 
-def report(ip,tri=True):
+# Provider fields in order: IP, ISO code, country, city, region, latitude, longitude.
+EXTRA_GEO={
+    'Country.is':('https://api.country.is/{}?fields=city,subdivision,location',
+                  'ip country - city subdivision latitude longitude'),
+    'IPwho.is':('https://ipwho.is/{}','ip country_code country city region latitude longitude'),
+    'FreeIPAPI':('https://free.freeipapi.com/api/v1/json/{}',
+                 'ipAddress countryCode countryName cityName regionName latitude longitude'),
+    'ipapi.is':('https://api.ipapi.is/?q={}','ip - country city region lat lon'),
+}
+
+def extra_lookup(provider,ip):
+    template,keys=EXTRA_GEO[provider]
+    try:
+        p=subprocess.run(['/usr/bin/curl','-q','-fsS','--connect-timeout','3','--max-time','6',
+                          '--max-filesize','262144',template.format(ip)],capture_output=True)
+        if p.returncode:
+            return None
+        data=json.loads(p.stdout)
+        if not isinstance(data,dict) or data.get('success') is False or data.get('error'):
+            return None
+        if provider=='Country.is' and isinstance(data.get('location'),dict):
+            for field in ('latitude','longitude'):
+                data[field]=data['location'].get(field)
+        addr,iso,country,city,region,lat,lon=[data.get(k) if k!='-' else None for k in keys.split()]
+        if ipaddress.ip_address(addr)!=ip:
+            return None
+        if not all(v is None or isinstance(v,str) for v in (iso,country,city,region)):
+            return None
+        if not (iso or country):
+            return None
+        return dict(name=provider,fields=dict(country_iso=iso,country_name=country,city=city,
+                                             region=region,latitude=lat,longitude=lon))
+    except (ValueError,TypeError,OSError):
+        return None
+
+def merge_geo(sources,jobs):
+    if not jobs:
+        return sources
+    merged=dict(sources or {})
+    entries=list(merged.get('geography') or [])
+    merged['geography']=entries
+    failed=[]
+    extra=[]
+    for provider,job in jobs.items():
+        row=job.result()
+        if row:
+            extra.append(row)
+        else:
+            failed.append(provider)
+    # The anonymous ipapi.is API returns a name only. Match exact names, never infer from the city.
+    for row in extra:
+        fields=row['fields']
+        if not fields['country_iso'] and fields['country_name']:
+            codes={r['fields']['country_iso'] for r in extra
+                   if r['fields']['country_iso'] and r['fields']['country_name']==fields['country_name']}
+            if len(codes)==1:
+                fields['country_iso']=codes.pop()
+    entries.extend(extra)
+    if failed:
+        merged['unavailable']=failed
+        print('Нет ответа с геоданными — '+', '.join(failed),file=sys.stderr)
+    return merged
+
+def report(ip,tri=True,more_geo=False):
     graph=f'/api/local/graph/{ip}'
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(6 if more_geo else 2) as pool:
+        jobs={}
+        if more_geo and ip.is_global and not ip.is_multicast:
+            jobs={provider:pool.submit(extra_lookup,provider,ip) for provider in EXTRA_GEO}
         dns_job=pool.submit(optional,graph+'/dns')
         full=request(f'/api/v1/ip/{ip}/full')
         d=full.get('data')
@@ -639,6 +710,7 @@ def report(ip,tri=True):
                 params.update(registry=rir['name'].lower(),parent=blocks[1]['inet_range'])
             sources=optional(graph+'/sources?'+urlencode(params))
         dns=dns_job.result()
+        sources=merge_geo(sources,jobs)
     geo,country,isp,org,asn,prefix=[d.get(k) or {} for k in ('geo','country','isp','org','as','prefix')]
     bgp=who.get('bgp') or {}
     aut=who.get('aut_num') or {}
@@ -672,7 +744,7 @@ def report(ip,tri=True):
     page+=card('Обратный DNS',PTR=records.get('ptr'),NS=records.get('ns'),Зона=records.get('zone'))
     page+=card('Версии данных',GeoIPBoss=meta.get('generation'),RIR=meta.get('rir_generation'),Базы=list(meta.get('attribution') or {}))
     raw=json.dumps(dict(full=full,dns=dns,sources=sources,triangulation=result),ensure_ascii=False,indent=2)
-    return brief(d,result,comparison), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main>'+SIDEBAR+'</html>'
+    return brief(d,result,comparison), page+'</article><details id="raw"><summary>Ответы API · JSON</summary><pre>'+escape(raw)+'</pre></details><footer>Основной источник — GeoIPBoss. Геолокация приблизительная. Отсутствие данных об угрозах не гарантирует безопасность адреса.</footer></main>'+SIDEBAR+'</html>'
 
 def brief(d, result, comparison):
     def join(*parts):
@@ -730,10 +802,11 @@ def main():
     mode.add_argument('--open',action='store_true',help='сразу открыть отчёт в браузере')
     mode.add_argument('--no-open',action='store_true',help='только вывести путь к отчёту')
     parser.add_argument('--no-tri',action='store_true',help='пропустить активные измерения GeoPinger')
+    parser.add_argument('--more-geo',action='store_true',help='запросить также Country.is, IPwho.is, FreeIPAPI и ipapi.is')
     args=parser.parse_args()
     if args.ip is None:
         ip=my_ip()
-        if not (args.me or args.open or args.no_open or args.no_tri):
+        if not (args.me or args.open or args.no_open or args.no_tri or args.more_geo):
             print(ip)
             return
     else:
@@ -742,7 +815,7 @@ def main():
             if '%' in args.ip: raise ValueError()
         except ValueError:
             parser.error('Укажите IP-адрес, например 1.1.1.1')
-    summary,page=report(ip,not args.no_tri)
+    summary,page=report(ip,not args.no_tri,args.more_geo)
     folder=Path.home()/'Library'/'Caches'/'ipinfo'
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     path=folder/(str(ip).replace(':','_')+'.html')

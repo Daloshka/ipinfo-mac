@@ -7,7 +7,7 @@
 ## Установка одной командой
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.6.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Daloshka/ipinfo-mac/v1.7.0/install.sh | bash
 ```
 
 [Посмотреть установщик](install.sh). Скрипт проверяет SHA-256, устанавливает команду в `~/.local/bin` и при необходимости добавляет каталог в PATH для zsh или bash. Нужен Python 3.9 или новее. Если подходящей версии нет и установлен Homebrew, скрипт запускает `brew install python`. Без Homebrew можно установить [Python для macOS](https://www.python.org/downloads/macos/). Сторонние пакеты Python и ключ API не нужны.
@@ -32,6 +32,21 @@ ipinfo 123.123.123.123
 - `ipinfo --help` показывает параметры.
 
 Если в системе есть другая команда с таким именем, используйте `~/.local/bin/ipinfo`.
+
+## Дополнительные геобазы
+
+```bash
+ipinfo 123.123.123.123 --more-geo
+```
+
+Флаг `--more-geo` отправляет проверяемый публичный IP ещё четырём сервисам по HTTPS. Без этого флага дополнительные запросы отключены. Для быстрого сравнения без триангуляции добавьте `--no-tri`.
+
+- [Country.is](https://country.is/) использует GeoLite2 от MaxMind.
+- [IPwho.is](https://ipwhois.io/pricing) возвращает страну, регион и город.
+- [FreeIPAPI](https://app.freeipapi.com/rate-limit) ограничивает частоту бесплатных запросов.
+- [ipapi.is](https://ipapi.is/free-tier.html) допускает 30 анонимных запросов в сутки на IP. Код страны сопоставляется по совпадению названия с другими источниками.
+
+Результаты могут опираться на общие данные. При таймауте или исчерпании лимита отчёт сохраняет доступные ответы и перечисляет недоступные сервисы.
 
 ## Карточки отчёта
 
