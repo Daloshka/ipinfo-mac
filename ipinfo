@@ -170,19 +170,21 @@ def diagram(ip,blocks,pref,org,geo,asn,bgp,roas,meta,cc,stamp,geo_line):
     items=[
       ('org','◫','#ac82ff','Организация · LLM',org.get('org_name'),[org.get('category'),cc]),
       ('reg','⚐','#4ad8f5','Описание диапазона',b.get('descr') or b.get('netname'),[str(net or ''),b.get('rir_source')]),
-      ('geo','◎','#60e6cf','Реестры и геобазы',geo.get('city') or geo.get('region') or 'Город не указан',geo_line),
+      ('geo','◎','#60e6cf','Реестры и геобазы',None,geo_line),
       ('bgp','⇄','#71ace5','Анонс BGP',origin,[bgp.get('prefix'),(bgp.get('origins') or [{}])[0].get('as_name') or asn.get('org')]),
       ('rpki','◇','#62e6a9','Проверка RPKI',status,[origin,bgp.get('prefix')])]
     nodes=rows=''
     for j,(key,icon,color,title,value,sub) in enumerate(items):
         detail=geo_line if key=='geo' else f'<em>{fmt(sub)}</em>'
-        inner=f'<small><i style="--tone:{color}">{icon}</i>{title}</small><b>{fmt(value)}</b>{detail}'
-        nodes+=f'<a href="#{key}" class="node" style="left:{74 if j else 0}%;top:{332+max(0,j-1)*88}px">{inner}</a>'
+        headline='' if key=='geo' else f'<b>{fmt(value)}</b>'
+        inner=f'<small><i style="--tone:{color}">{icon}</i>{title}</small>{headline}{detail}'
+        position='' if key=='geo' else f'left:{74 if j else 0}%;top:{332+max(0,j-2)*88}px'
+        nodes+=f'<a href="#{key}" class="node" style="{position}">{inner}</a>'
         rows+=f'<a href="#{key}" class="row">{inner}</a>'
-    lines=''.join(f'M70 373 C72 373 72 {y} 74 {y}' for y in (461,549,637))
+    lines=''.join(f'M70 373 C72 373 72 {y} 74 {y}' for y in (461,549))
     axis=f'<path d="M50 {116 if outer else 280} V332" stroke="#78b3ff" stroke-width="7" vector-effect="non-scaling-stroke"/>' if net else ''
     html=f"""<div class="dashboard" id="top"><div class="canvas"><nav>{path} › <strong>{ip}</strong></nav><div class="map">
-    <svg viewBox="0 0 100 680" preserveAspectRatio="none">{axis}<path d="M26 373 H30 M66 224 C70 224 70 373 74 373 {lines}" fill="none" stroke="#ada599" stroke-width="1.4" stroke-dasharray="3 5" vector-effect="non-scaling-stroke"/></svg>"""
+    <svg viewBox="0 0 100 680" preserveAspectRatio="none">{axis}<path d="M26 373 H30 M50 414 V450 M66 224 C70 224 70 373 74 373 {lines}" fill="none" stroke="#ada599" stroke-width="1.4" stroke-dasharray="3 5" vector-effect="non-scaling-stroke"/></svg>"""
     if outer:
         isparent=outer==network(parent)
         html+=box(outer,'Родительский блок',(parent if isparent else b).get('netname'),0,'parent' if isparent else 'reg',outer)
@@ -393,13 +395,21 @@ def geo_compare(geo,meta,sources,cc,country):
         code=str(row['fields'].get('country_iso') or '').upper()
         if code and row.get('name'):
             by_code.setdefault(code,set()).add(row['name'])
-    codes=list(dict.fromkeys(([cc] if cc else [])+list(by_code)))
     count=len(set().union(*by_code.values()))
-    suffix='источник' if count==1 else 'источника' if 2<=count<=4 else 'источников'
-    note=f'{count} {suffix}' if count else name(selected)
-    if len(codes)>1:
-        note=' / '.join(codes)
-    line='<em class="geo-line">'+nation(cc or next(iter(by_code),''),geo.get('country_name'))+'<span class="source-count'+(' differs' if len(codes)>1 else '')+'">'+fmt(note)+'</span></em>'
+    line='<span class="geo-list"><span class="geo-head"><span>Геобаза</span><span>Страна</span><span>Город</span></span>'
+    short={'DB-IP City Lite':'DB-IP','IP2Location DB11 LITE':'IP2Location','IPinfo Lite':'IPinfo',
+           'geofeed_validated':'Геофид','geofeed':'Геофид'}
+    display=entries or [dict(name=selected,fields=dict(geo,country_iso=cc))]
+    for source in display:
+        f=source['fields']
+        db=source.get('name')
+        label=short.get(db,name(db))
+        line+=('<span class="geo-entry"><span title="'+fmt(name(db))+'">'+fmt(label)+'</span>'
+               +nation(f.get('country_iso'),f.get('country_name'))+'<span>'+fmt(f.get('city') or '—')+'</span></span>')
+    if entries and cc and cc not in by_code:
+        line+=('<span class="geo-entry"><span>GeoIPBoss</span>'+nation(cc)
+               +'<span>'+fmt(geo.get('city') or '—')+'</span></span>')
+    line+='</span>'
     primary=dict(geo)
     if not primary.get('country_iso'):
         primary['country_iso']=cc
@@ -466,7 +476,7 @@ SIDEBAR = """
 #inspector .db{grid-template-columns:1fr 1fr;gap:12px;font-size:13px}
 #inspector .db small{font-size:10px}
 #inspector p{font-size:14px;color:#8ce4d5}
-@media(min-width:1061px){.dashboard{grid-template-columns:minmax(0,1fr) clamp(350px,27vw,440px);grid-template-rows:minmax(790px,100svh)}.dashboard>aside{overflow:auto;overscroll-behavior:contain}}
+@media(min-width:1061px){.dashboard{grid-template-columns:minmax(0,1fr) clamp(350px,27vw,440px);grid-template-rows:auto}.dashboard>aside{contain:size;max-height:100dvh;position:sticky;top:0;overflow:auto;overscroll-behavior:contain}}
 @media(max-width:1060px){#inspector{position:fixed;inset:0 0 auto auto;width:min(395px,92vw);z-index:10;box-shadow:-14px 0 45px #0007}}
 @media(max-width:720px){#inspector{inset:auto 0 0;width:100%;height:auto;max-height:58dvh;border-radius:16px 16px 0 0}}
 body{background:#12171f}
@@ -522,18 +532,34 @@ article{gap:20px}
 :is(#geo,#inspector) footer,main>footer{color:#a6b6cd;font-size:14px;line-height:1.6}
 @media(max-width:980px){#facts{grid-template-columns:100%}}
 @media(max-width:600px){.info,#geo{padding:18px}.info .pair,#facts>:is(.office,.spark) .pair{grid-template-columns:1fr;gap:3px}.info .story{font-size:15px}}
-.nation,.geo-line,.country-votes,.country-votes>div{display:flex;align-items:center;gap:7px;min-width:0}
+.nation,.country-votes,.country-votes>div{display:flex;align-items:center;gap:7px;min-width:0}
 .nation strong{font:650 12px/1.5 var(--mono);letter-spacing:.3px;background:#133e3c;color:#82ede0;border-radius:5px;padding:1px 6px}
 .nation{color:#e0e9f2}
-.geo-line{margin-top:3px;justify-content:space-between;font-size:13px}
-.geo-line .nation span{overflow:hidden;text-overflow:ellipsis}
-.source-count{font-size:11px;color:#a8bcd0;flex-shrink:0}
-.source-count.differs{color:#ffcb78}
+.geo-list{display:block;margin-top:12px}
+.geo-entry,.geo-head{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;align-items:center;gap:8px}
+.geo-head{font-size:11px;color:#a6b6cd;margin-bottom:5px}
+.geo-entry{padding:9px 0;border-top:1px solid #ffffff15;font-size:13px;line-height:1.4;color:#edf2f8}
+.geo-entry:last-child{padding-bottom:0}
+.geo-entry>span:first-child{color:#b4c6de;font-weight:600}
+.geo-entry>span:last-child,.geo-head>span:last-child{text-align:right}
+.geo-entry .nation{gap:5px}
+.geo-entry .nation strong{padding:1px 5px}
+.node[href="#geo"]{height:auto;padding:14px 16px}
+.row[href="#geo"]{padding:14px 0}
+.row[href="#geo"] small{padding-left:40px}
+.row[href="#geo"] i{top:8px}
+.row[href="#geo"]:after{top:8px}
+.row[href="#geo"]:hover small{color:#69a6ff}
+@media(min-width:721px){
+.map{height:auto;min-height:680px;padding-top:450px}
+.map>svg{height:680px}
+.map>.node[href="#geo"]{position:relative;width:52%;margin-left:18%}
+}
+@media(max-width:440px){.geo-entry{font-size:12px}.geo-entry,.geo-head{gap:5px}}
 .country-votes{flex-wrap:wrap;margin:0 0 16px}
 .country-votes>div{background:#23323f;padding:8px 11px;border-radius:9px}
 .country-votes>div>span:last-child{font-size:13px;color:#b9c9d7}
 #inspector .db>div:nth-child(3){grid-column:1/-1}
-@media(min-width:721px) and (max-width:1160px){.node .geo-line{gap:4px;font-size:12px}.node .source-count{font-size:10px}.node[href="#geo"]{padding-inline:8px}}
 </style>
 <aside id="inspector" hidden aria-label="Данные выбранной карточки">
 <header><button type="button">‹ Сводка</button><small></small></header>
